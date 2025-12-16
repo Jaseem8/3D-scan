@@ -5,6 +5,7 @@ services:
       - "8000:8000"
     volumes:
       - ./outputs:/app/outputs
+      - ./datasets:/app/datasets:ro
     environment:
       - DATA_DIR=/app/outputs
 
@@ -14,3 +15,5 @@ services:
       - "5173:80"
     depends_on:
       - backend
+
+#docker compose up -d --build
