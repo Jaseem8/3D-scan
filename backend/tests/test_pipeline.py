@@ -1,11 +1,17 @@
 from pathlib import Path
-import numpy as np
 import open3d as o3d
 from fastapi.testclient import TestClient
 
 from main import app
 from models import ExportFormat, ReconstructionMethod
-from processing import clean_point_cloud, estimate_normals, export_mesh, reconstruct_mesh
+from processing import (
+    clean_point_cloud,
+    estimate_normals,
+    export_mesh,
+    inspect_point_cloud,
+    reconstruct_mesh,
+    register_icp,
+)
 
 client = TestClient(app)
 
@@ -46,6 +52,27 @@ def test_reconstruct_ball_pivoting() -> None:
     cleaned = estimate_normals(cleaned, radius=0.2)
     mesh = reconstruct_mesh(cleaned, method=ReconstructionMethod.BALL_PIVOTING)
     assert len(mesh.vertices) > 0
+
+
+def test_reconstruct_alpha_shapes() -> None:
+    pcd = _make_sphere_pcd(1500)
+    cleaned, _ = clean_point_cloud(pcd, voxel_size=0.05)
+    cleaned = estimate_normals(cleaned, radius=0.2)
+    mesh = reconstruct_mesh(cleaned, method=ReconstructionMethod.ALPHA_SHAPES, alpha=0.25)
+    assert len(mesh.vertices) > 0
+
+
+def test_inspect_and_icp() -> None:
+    target = _make_sphere_pcd(1000)
+    info = inspect_point_cloud(target)
+    assert info["point_count"] == 1000
+    assert len(info["dimensions"]) == 3
+
+    source = o3d.geometry.PointCloud(target)
+    source.translate((0.05, -0.04, 0.03))
+    aligned, metrics = register_icp(source, target, max_correspondence_distance=0.3)
+    assert len(aligned.points) == 1000
+    assert metrics["fitness"] > 0.5
 
 
 def test_upload_unsupported_extension() -> None:

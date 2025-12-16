@@ -10,6 +10,9 @@ def reconstruct_mesh(
     pcd: o3d.geometry.PointCloud,
     method: ReconstructionMethod = ReconstructionMethod.POISSON,
     poisson_depth: int = 8,
+    alpha: float = 0.12,
+    smooth_iterations: int = 2,
+    decimate_target_triangles: int = 0,
 ) -> o3d.geometry.TriangleMesh:
     """Reconstruct a triangle mesh from a point cloud with normals."""
     if not pcd.has_normals():
@@ -30,8 +33,32 @@ def reconstruct_mesh(
         mesh = o3d.geometry.TriangleMesh.create_from_point_cloud_ball_pivoting(
             pcd, o3d.utility.DoubleVector(radii)
         )
+    elif method == ReconstructionMethod.ALPHA_SHAPES:
+        mesh = o3d.geometry.TriangleMesh.create_from_point_cloud_alpha_shape(pcd, alpha)
     else:
         raise ValueError(f"Unsupported reconstruction method: {method}")
+
+    mesh.remove_duplicated_vertices()
+    mesh.remove_degenerate_triangles()
+    mesh.remove_duplicated_triangles()
+    mesh.remove_unreferenced_vertices()
+
+    if smooth_iterations > 0 and len(mesh.triangles) > 0:
+        mesh = mesh.filter_smooth_laplacian(number_of_iterations=smooth_iterations)
+        verts = np.asarray(mesh.vertices)
+        bad_mask = ~np.isfinite(verts).all(axis=1)
+        if np.any(bad_mask):
+            mesh.remove_vertices_by_mask(bad_mask)
+
+    if decimate_target_triangles > 0 and len(mesh.triangles) > decimate_target_triangles:
+        mesh = mesh.simplify_quadric_decimation(target_number_of_triangles=decimate_target_triangles)
+        mesh.remove_unreferenced_vertices()
+
+    verts = np.asarray(mesh.vertices)
+    if len(verts) > 0:
+        bad_mask = ~np.isfinite(verts).all(axis=1)
+        if np.any(bad_mask):
+            mesh.remove_vertices_by_mask(bad_mask)
 
     mesh.compute_vertex_normals()
     return mesh
@@ -55,7 +82,20 @@ def export_mesh(
     if export_format == ExportFormat.GLB:
         vertices = np.asarray(mesh.vertices)
         faces = np.asarray(mesh.triangles)
-        vertex_colors = np.asarray(mesh.vertex_colors) if mesh.has_vertex_colors() else None
+        vertex_colors = None
+        if mesh.has_vertex_colors():
+            vc = np.asarray(mesh.vertex_colors)
+            if len(vc) == len(vertices) and float(np.max(vc)) > 0.0:
+                if float(np.max(vc)) <= 1.0:
+                    vc = np.clip(vc * 255.0, 0, 255).astype(np.uint8)
+                else:
+                    vc = np.clip(vc, 0, 255).astype(np.uint8)
+                vertex_colors = vc
+        if vertex_colors is None and len(vertices) > 0:
+            vertex_colors = np.tile(
+                np.array([148, 163, 184, 255], dtype=np.uint8),
+                (len(vertices), 1),
+            )
         tri_mesh = trimesh.Trimesh(
             vertices=vertices,
             faces=faces,
